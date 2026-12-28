@@ -1,0 +1,38 @@
+{
+  "name": "cards-against-key",
+  "version": "1.0.0",
+  "description": "A fill-in-the-blank card game to play online with friends.",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "start": "node --env-file-if-exists=.env dist/server/node.js",
+    "serve": "vite preview",
+    "test": "vitest",
+    "lint": "oxlint src"
+  },
+  "license": "PolyForm-Noncommercial-1.0.0",
+  "author": "João Graça (https://joaograca.dev/)",
+  "devDependencies": {
+    "@solidjs/diagnostics": "^2.0.6",
+    "@solidjs/start-devtools": "^1.0.1",
+    "@solidjs/testing-library": "^1.0.0-rc.2",
+    "@solidjs/vite-plugin": "^3.0.1",
+    "@testing-library/jest-dom": "^7.0.1",
+    "@types/node": "^26.6.12",
+    "eslint-plugin-solid": "~0.20.1",
+    "filesystem-routing": "0.5.0",
+    "jsdom": "^31.3.0",
+    "oxlint": "~1.100.0",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.6",
+    "vitest": "^5.1.2"
+  },
+  "dependencies": {
+    "@solidjs/meta": "^2.0.0",
+    "@solidjs/router": "^2.0.1",
+    "@solidjs/web": "^2.0.6",
+    "solid-js": "^2.0.6",
+    "valibot": "^1.6.0"
+  }
+}
