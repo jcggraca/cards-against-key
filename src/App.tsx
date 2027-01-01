@@ -2,6 +2,7 @@ import { Title } from '@solidjs/meta';
 import { Loading } from 'solid-js';
 // Typed client env, validated and baked in at build time (see env.ts).
 import { env } from 'virtual:solid-env/client';
+import { version } from '../package.json';
 import ThemeToggle from './components/ThemeToggle';
 import { paths, Router } from './router';
 import './App.css';
@@ -30,7 +31,10 @@ export default function App() {
           </Loading>
           <footer class="site-footer">
             <div class="container">
-              Made by <a href="https://joaograca.dev/">João Graça</a>
+              <span>
+                Made by <a href="https://joaograca.dev/">João Graça</a>
+              </span>
+              <span>Version {version}</span>
             </div>
           </footer>
         </>

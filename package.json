@@ -1,6 +1,6 @@
 {
   "name": "cards-against-key",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "A fill-in-the-blank card game to play online with friends.",
   "type": "module",
   "scripts": {

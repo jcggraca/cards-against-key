@@ -56,7 +56,8 @@ export default function RoomPage(props: RouteProps<'/room/:code'>) {
     });
     es.addEventListener('state', (e) => {
       const next = JSON.parse((e as MessageEvent).data) as RoomView;
-      setSelected((s) => s.filter((card) => next.you.hand.includes(card)));
+      const newRound = next.round !== room.view()?.round;
+      setSelected((s) => (newRound ? [] : s.filter((card) => next.you.hand.includes(card))));
       room.update(next);
       setConnected(true);
     });

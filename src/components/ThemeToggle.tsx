@@ -1,11 +1,11 @@
-import { Show, createSignal, onSettled } from "solid-js";
+import { Show, createSignal, onSettled } from 'solid-js';
 
-export type Theme = "light" | "dark";
+type Theme = 'light' | 'dark';
 
 function currentTheme(): Theme {
   const pinned = document.documentElement.dataset.theme;
-  if (pinned === "light" || pinned === "dark") return pinned;
-  return matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+  if (pinned === 'light' || pinned === 'dark') return pinned;
+  return matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
 }
 
 export default function ThemeToggle() {
@@ -13,14 +13,14 @@ export default function ThemeToggle() {
 
   onSettled(() => {
     setTheme(currentTheme());
-    const media = matchMedia("(prefers-color-scheme: dark)");
+    const media = matchMedia('(prefers-color-scheme: dark)');
     const onChange = () => setTheme(currentTheme());
-    media.addEventListener("change", onChange);
-    return () => media.removeEventListener("change", onChange);
+    media.addEventListener('change', onChange);
+    return () => media.removeEventListener('change', onChange);
   });
 
   function toggle() {
-    const next: Theme = currentTheme() === "dark" ? "light" : "dark";
+    const next: Theme = currentTheme() === 'dark' ? 'light' : 'dark';
     document.documentElement.dataset.theme = next;
     setTheme(next);
   }
@@ -30,13 +30,13 @@ export default function ThemeToggle() {
       type="button"
       class="theme-toggle"
       aria-label={
-        theme() === "dark" ? "Switch to light theme" : "Switch to dark theme"
+        theme() === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'
       }
-      title={theme() === "dark" ? "Light theme" : "Dark theme"}
+      title={theme() === 'dark' ? 'Light theme' : 'Dark theme'}
       onClick={toggle}
     >
       <Show
-        when={theme() === "dark"}
+        when={theme() === 'dark'}
         fallback={
           <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true">
             <path

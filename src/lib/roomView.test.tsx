@@ -9,6 +9,10 @@ import type { RoomView } from './types';
 const base = (over: Partial<RoomView> = {}): RoomView => ({
   code: 'ABCDE',
   isPublic: false,
+  mode: 'cards',
+  maxAnswerLength: 80,
+  topCards: [],
+  history: [],
   phase: 'lobby',
   round: 0,
   target: 7,

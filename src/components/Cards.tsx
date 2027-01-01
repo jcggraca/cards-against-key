@@ -4,11 +4,16 @@ import type { BlackCardData } from '../lib/types';
 
 const BLANK = '____';
 
-export function BlackCard(props: { blackCard: BlackCardData; fill?: string[] }) {
+export function BlackCard(props: {
+  blackCard: BlackCardData;
+  fill?: string[];
+  small?: boolean;
+}) {
   const parts = () => props.blackCard.text.split(BLANK);
   const hasBlanks = () => parts().length > 1;
+
   return (
-    <div class="card black_card big">
+    <div class={['card', 'black_card', { big: !props.small }]}>
       <p>
         <For each={parts()} keyed={false}>
           {(part, i) => (
@@ -16,7 +21,7 @@ export function BlackCard(props: { blackCard: BlackCardData; fill?: string[] }) 
               {part()}
               <Show when={i < parts().length - 1}>
                 <span class={['blank', { filled: !!props.fill?.[i] }]}>
-                  {props.fill?.[i] ?? ' '.repeat(10)}
+                  {props.fill?.[i] || ' '.repeat(10)}
                 </span>
               </Show>
             </>
@@ -44,7 +49,7 @@ export function WhiteCard(props: {
       type="button"
       class={['card', 'white_card', { selected: props.selected !== undefined }]}
       disabled={props.disabled || !props.onClick}
-      aria-pressed={props.selected !== undefined ? "true" : "false"}
+      aria-pressed={props.selected !== undefined ? 'true' : 'false'}
       onClick={() => props.onClick?.()}
     >
       {props.text}

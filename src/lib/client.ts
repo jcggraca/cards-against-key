@@ -3,7 +3,7 @@ import type { Action, Credentials } from './types';
 const NAME_KEY = 'cak-name';
 const credKey = (code: string) => `cak-room:${code}`;
 
-export class ApiError extends Error {}
+class ApiError extends Error {}
 
 async function post<T>(url: string, body: unknown): Promise<T> {
   const res = await fetch(url, {

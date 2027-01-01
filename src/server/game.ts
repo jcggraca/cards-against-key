@@ -5,17 +5,23 @@ import type {
   Credentials,
   Phase,
   BlackCardData,
+  GameMode,
   PublicPlayer,
   RoomView,
+  RoundHistory,
+  TopCard,
 } from '../lib/types';
 import { WHITE_CARDS, BLACK_CARDS } from './cards';
 
 export const HAND_SIZE = 10;
-export const MIN_PLAYERS = 3;
-export const MAX_PLAYERS = 10;
-export const DEFAULT_TARGET = 7;
+const MIN_PLAYERS = 3;
+const MAX_PLAYERS = 10;
+const DEFAULT_TARGET = 7;
 export const DISCONNECT_GRACE_MS = 60_000;
 export const REVEAL_MS = 10_000;
+export const JUDGE_AWAY_MS = 20_000;
+export const MAX_ANSWER_LENGTH = 80;
+const TOP_CARDS = 3;
 
 const CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
 const BLANK = '____';
@@ -30,6 +36,18 @@ export class GameError extends Error {
 }
 
 type Listener = (view: RoomView) => void;
+
+interface Entry {
+  id: string;
+  playerId: string;
+  playerName: string;
+  judgeName: string;
+  round: number;
+  blackCard: BlackCardData;
+  cards: string[];
+  voters: Set<string>;
+  winner: boolean;
+}
 
 interface Player {
   id: string;
@@ -60,6 +78,13 @@ function toBlackCard(text: string): BlackCardData {
   return { text, pick: Math.max(1, blanks) };
 }
 
+function cleanAnswer(raw: unknown): string {
+  return String(raw ?? '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, MAX_ANSWER_LENGTH);
+}
+
 export function cleanName(raw: unknown): string {
   const name = String(raw ?? '')
     .replace(/\s+/g, ' ')
@@ -74,18 +99,22 @@ export class Room {
   phase: Phase = 'lobby';
   round = 0;
   target = DEFAULT_TARGET;
+  mode: GameMode = 'cards';
   hostId: string | null = null;
   judgeId: string | null = null;
   blackCard: BlackCardData | null = null;
-  judgingOrder: { id: string; playerId: string; cards: string[] }[] = [];
+  judgingOrder: Entry[] = [];
+  pastEntries: Entry[] = [];
   roundWinnerId: string | null = null;
   gameWinnerId: string | null = null;
 
   private whiteDeck: string[] = [];
   private whiteDiscard: string[] = [];
   private blackDeck: string[] = [];
+  private nextJudgeAfter: string | null = null;
   private listeners = new Map<string, Set<Listener>>();
   private revealTimer?: ReturnType<typeof setTimeout>;
+  private judgeTimer?: ReturnType<typeof setTimeout>;
 
   constructor(
     readonly code: string,
@@ -142,13 +171,14 @@ export class Room {
     clearTimeout(player.removeTimer);
     const order = this.playerList.map((p) => p.id);
     const wasJudge = this.judgeId === id;
-    this.whiteDiscard.push(...player.hand, ...(player.submission ?? []));
+    this.discard(player.hand, player.submission);
     this.players.delete(id);
     this.listeners.get(id)?.forEach((send) => send(this.viewFor(id, true)));
     this.listeners.delete(id);
 
     if (this.players.size === 0) {
       clearTimeout(this.revealTimer);
+      clearTimeout(this.judgeTimer);
       this.onEmpty(this);
       return;
     }
@@ -164,7 +194,8 @@ export class Room {
           this.returnSubmissions();
           this.startRound(this.prevOf(next));
         } else {
-          this.judgeId = this.prevOf(next);
+          this.judgeId = null;
+          this.nextJudgeAfter = this.prevOf(next);
         }
       } else if (this.phase === 'judging') {
         this.judgingOrder = this.judgingOrder.filter((s) => s.playerId !== id);
@@ -218,6 +249,7 @@ export class Room {
   }
 
   emit() {
+    this.watchJudge();
     for (const [id, set] of this.listeners) {
       if (!this.players.has(id)) continue;
       const view = this.viewFor(id);
@@ -234,12 +266,14 @@ export class Room {
       score: p.score,
       connected: p.connections > 0,
       isHost: p.id === this.hostId,
-      isJudge: p.id === this.judgeId && this.phase !== 'lobby',
+      isJudge: p.id === this.judgeId && this.phase !== 'lobby' && this.phase !== 'over',
       submitted: p.submission !== null,
     }));
     return {
       code: this.code,
       isPublic: this.isPublic,
+      mode: this.mode,
+      maxAnswerLength: MAX_ANSWER_LENGTH,
       phase: kicked ? 'lobby' : this.phase,
       round: this.round,
       target: this.target,
@@ -252,22 +286,104 @@ export class Room {
           ? this.judgingOrder.map((s) => ({
               id: s.id,
               cards: s.cards,
+              mine: s.playerId === id,
+              voted: s.voters.has(id),
               ...(decided
                 ? {
                     playerId: s.playerId,
                     winner: s.playerId === this.roundWinnerId,
+                    votes: s.voters.size,
                   }
                 : {}),
             }))
           : [],
       roundWinnerId: this.roundWinnerId,
       gameWinnerId: this.gameWinnerId,
+      topCards: this.phase === 'over' ? this.topCards() : [],
+      history: this.phase === 'over' ? this.history() : [],
       you: {
         id: kicked ? '' : id,
         hand: me?.hand ?? [],
         submitted: me?.submission ?? null,
       },
     };
+  }
+
+  private judgeAway() {
+    const judge = this.judgeId ? this.players.get(this.judgeId) : undefined;
+    return this.phase === 'judging' && judge !== undefined && judge.connections === 0;
+  }
+
+  private watchJudge() {
+    if (!this.judgeAway()) {
+      clearTimeout(this.judgeTimer);
+      this.judgeTimer = undefined;
+      return;
+    }
+    if (this.judgeTimer) return;
+    this.judgeTimer = setTimeout(() => {
+      this.judgeTimer = undefined;
+      if (!this.judgeAway()) return;
+      const most = Math.max(...this.judgingOrder.map((e) => e.voters.size));
+      const top = this.judgingOrder.filter((e) => e.voters.size === most);
+      this.decide(top[Math.floor(Math.random() * top.length)]!);
+      this.emit();
+    }, JUDGE_AWAY_MS);
+  }
+
+  private decide(chosen: Entry) {
+    const winner = this.players.get(chosen.playerId)!;
+    chosen.winner = true;
+    winner.score++;
+    this.roundWinnerId = winner.id;
+    if (winner.score >= this.target) {
+      this.gameWinnerId = winner.id;
+      this.phase = 'over';
+    } else {
+      this.phase = 'reveal';
+      this.revealTimer = setTimeout(() => {
+        if (this.phase !== 'reveal') return;
+        this.startRound();
+        this.emit();
+      }, REVEAL_MS);
+    }
+  }
+
+  private nameFor(entry: Entry) {
+    return this.players.get(entry.playerId)?.name ?? entry.playerName;
+  }
+
+  private topCards(): TopCard[] {
+    return [...this.pastEntries, ...this.judgingOrder]
+      .filter((e) => e.voters.size > 0)
+      .sort((a, b) => b.voters.size - a.voters.size || a.round - b.round)
+      .slice(0, TOP_CARDS)
+      .map((e) => ({
+        blackCard: e.blackCard,
+        cards: e.cards,
+        playerName: this.nameFor(e),
+        votes: e.voters.size,
+      }));
+  }
+
+  private history(): RoundHistory[] {
+    const rounds = new Map<number, RoundHistory>();
+    for (const e of [...this.pastEntries, ...this.judgingOrder]) {
+      let round = rounds.get(e.round);
+      if (!round) {
+        round = { round: e.round, blackCard: e.blackCard, judgeName: e.judgeName, played: [] };
+        rounds.set(e.round, round);
+      }
+      round.played.push({
+        cards: e.cards,
+        playerName: this.nameFor(e),
+        votes: e.voters.size,
+        winner: e.winner,
+      });
+    }
+    for (const round of rounds.values())
+      round.played.sort((a, b) => Number(b.winner) - Number(a.winner) || b.votes - a.votes);
+    return [...rounds.values()].sort((a, b) => a.round - b.round);
   }
 
   private drawWhiteCard(): string | undefined {
@@ -283,7 +399,13 @@ export class Room {
     return toBlackCard(this.blackDeck.pop()!);
   }
 
+  private discard(...groups: (string[] | null)[]) {
+    if (this.mode !== 'cards') return;
+    for (const cards of groups) if (cards) this.whiteDiscard.push(...cards);
+  }
+
   private refill(player: Player) {
+    if (this.mode !== 'cards') return;
     while (player.hand.length < HAND_SIZE) {
       const card = this.drawWhiteCard();
       if (card === undefined) break;
@@ -293,19 +415,21 @@ export class Room {
 
   private returnSubmissions() {
     for (const p of this.players.values()) {
-      if (p.submission) p.hand.push(...p.submission);
+      if (p.submission && this.mode === 'cards') p.hand.push(...p.submission);
       p.submission = null;
     }
     this.judgingOrder = [];
   }
 
-  private startRound(previousJudge: string | null = this.judgeId) {
+  private startRound(previousJudge: string | null = this.judgeId ?? this.nextJudgeAfter) {
     clearTimeout(this.revealTimer);
     const ids = this.playerList.map((p) => p.id);
     const prevIndex = previousJudge ? ids.indexOf(previousJudge) : -1;
+    if (this.roundWinnerId) this.pastEntries.push(...this.judgingOrder);
     this.judgeId = ids[(prevIndex + 1) % ids.length]!;
+    this.nextJudgeAfter = null;
     for (const p of this.players.values()) {
-      if (p.submission) this.whiteDiscard.push(...p.submission);
+      this.discard(p.submission);
       p.submission = null;
       this.refill(p);
     }
@@ -319,7 +443,7 @@ export class Room {
   private backToLobby() {
     clearTimeout(this.revealTimer);
     for (const p of this.players.values()) {
-      this.whiteDiscard.push(...p.hand, ...(p.submission ?? []));
+      this.discard(p.hand, p.submission);
       p.hand = [];
       p.submission = null;
     }
@@ -339,7 +463,13 @@ export class Room {
       this.judgingOrder = shuffle(submitted).map((p) => ({
         id: randomId(8),
         playerId: p.id,
+        playerName: p.name,
+        judgeName: this.players.get(this.judgeId!)!.name,
+        round: this.round,
+        blackCard: this.blackCard!,
         cards: p.submission!,
+        voters: new Set<string>(),
+        winner: false,
       }));
       this.phase = 'judging';
     }
@@ -354,6 +484,7 @@ export class Room {
     this.round = 0;
     this.gameWinnerId = null;
     this.judgeId = null;
+    this.pastEntries = [];
     const ids = this.playerList.map((p) => p.id);
     this.startRound(ids[Math.floor(Math.random() * ids.length)]!);
   }
@@ -377,15 +508,24 @@ export class Room {
         if (me.id === this.judgeId)
           throw new GameError('The judge does not play this round');
         if (me.submission) throw new GameError('You already played');
-        const cards = Array.isArray(action.cards) ? action.cards.map(String) : [];
-        if (cards.length !== this.blackCard!.pick || new Set(cards).size !== cards.length)
-          throw new GameError(
-            `Play exactly ${this.blackCard!.pick} ${this.blackCard!.pick === 1 ? 'card' : 'cards'}`,
-          );
-        if (!cards.every((c) => me.hand.includes(c)))
-          throw new GameError('That card is not in your hand');
-        me.hand = me.hand.filter((c) => !cards.includes(c));
-        me.submission = cards;
+        const pick = this.blackCard!.pick;
+        const raw = Array.isArray(action.cards) ? action.cards : [];
+        if (this.mode === 'write') {
+          const answers = raw.map(cleanAnswer);
+          if (answers.length !== pick || answers.some((a) => !a))
+            throw new GameError(
+              pick === 1 ? 'Write your answer first' : `Write all ${pick} answers first`,
+            );
+          me.submission = answers;
+        } else {
+          const cards = raw.map(String);
+          if (cards.length !== pick || new Set(cards).size !== cards.length)
+            throw new GameError(`Play exactly ${pick} ${pick === 1 ? 'card' : 'cards'}`);
+          if (!cards.every((c) => me.hand.includes(c)))
+            throw new GameError('That card is not in your hand');
+          me.hand = me.hand.filter((c) => !cards.includes(c));
+          me.submission = cards;
+        }
         this.checkAllSubmitted();
         break;
       }
@@ -393,21 +533,23 @@ export class Room {
         if (this.phase !== 'judging') throw new GameError('Not the time to judge');
         if (me.id !== this.judgeId) throw new GameError('Only the judge picks');
         const chosen = this.judgingOrder.find((s) => s.id === action.submissionId);
-        const winner = chosen && this.players.get(chosen.playerId);
-        if (!winner) throw new GameError('No such white card');
-        winner.score++;
-        this.roundWinnerId = winner.id;
-        if (winner.score >= this.target) {
-          this.gameWinnerId = winner.id;
-          this.phase = 'over';
-        } else {
-          this.phase = 'reveal';
-          this.revealTimer = setTimeout(() => {
-            if (this.phase !== 'reveal') return;
-            this.startRound();
-            this.emit();
-          }, REVEAL_MS);
-        }
+        if (!chosen || !this.players.has(chosen.playerId))
+          throw new GameError('No such white card');
+        chosen.voters.add(me.id);
+        this.decide(chosen);
+        break;
+      }
+      case 'vote': {
+        if (this.phase !== 'judging' && this.phase !== 'reveal')
+          throw new GameError('Not the time to vote');
+        if (me.id === this.judgeId)
+          throw new GameError('The judge votes by picking the winner');
+        const entry = this.judgingOrder.find((s) => s.id === action.submissionId);
+        if (!entry) throw new GameError('No such white card');
+        if (entry.playerId === me.id)
+          throw new GameError('You cannot vote for your own white card');
+        if (entry.voters.has(me.id)) entry.voters.delete(me.id);
+        else entry.voters.add(me.id);
         break;
       }
       case 'next': {
@@ -427,6 +569,13 @@ export class Room {
             throw new GameError('Points to win must be from 1 to 30');
           this.target = target;
         }
+        if (action.mode !== undefined) {
+          if (this.phase !== 'lobby' && this.phase !== 'over')
+            throw new GameError('Change the game mode between games');
+          if (action.mode !== 'cards' && action.mode !== 'write')
+            throw new GameError('Unknown game mode');
+          this.mode = action.mode;
+        }
         if (action.isPublic !== undefined) this.isPublic = Boolean(action.isPublic);
         break;
       }
@@ -435,6 +584,14 @@ export class Room {
         if (action.playerId === me.id) throw new GameError('Use leave instead');
         this.removePlayer(action.playerId);
         return;
+      }
+      case 'transfer': {
+        if (!isHost) throw new GameError('Only the host can hand over the room');
+        if (action.playerId === me.id) throw new GameError('You are already the host');
+        if (!this.players.has(action.playerId))
+          throw new GameError('That player is not in this room');
+        this.hostId = action.playerId;
+        break;
       }
       case 'leave': {
         this.removePlayer(me.id);
